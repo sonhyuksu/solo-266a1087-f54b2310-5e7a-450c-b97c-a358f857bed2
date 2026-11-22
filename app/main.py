@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Body, FastAPI, Path, Query, Request
+from fastapi import APIRouter, Body, FastAPI, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import (
@@ -61,6 +61,16 @@ BatchField = Annotated[
         serialization_alias="batch",
     ),
 ]
+OptionalBatchField = Annotated[
+    str | None,
+    Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices("batch", "batch_no", "batch_number", "batch_id"),
+        serialization_alias="batch",
+    ),
+]
 InstallDateField = Annotated[
     IsoDate,
     Field(
@@ -88,14 +98,28 @@ RecordIdAliases = AliasChoices(
 StartDateField = Annotated[
     IsoDate,
     Field(
-        validation_alias=AliasChoices("start_date", "start", "started_on", "from_date"),
+        validation_alias=AliasChoices(
+            "start_date", "start", "started_on", "from_date", "date_from"
+        ),
         serialization_alias="start_date",
     ),
 ]
 EndDateField = Annotated[
     IsoDate,
     Field(
-        validation_alias=AliasChoices("end_date", "end", "ended_on", "to_date"),
+        validation_alias=AliasChoices(
+            "end_date", "end", "ended_on", "to_date", "date_to"
+        ),
+        serialization_alias="end_date",
+    ),
+]
+OptionalEndDateField = Annotated[
+    IsoDate | None,
+    Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "end_date", "end", "ended_on", "to_date", "date_to"
+        ),
         serialization_alias="end_date",
     ),
 ]
@@ -177,6 +201,412 @@ class ExposureResponse(BaseModel):
     age_end: int
     at_risk_bearing_days: int
     failure_count: int
+
+
+# --------------------------------------------------------------------------
+# Gauge re-measurement schemas
+# --------------------------------------------------------------------------
+
+TicketNoField = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices(
+            "ticket_no",
+            "ticket",
+            "ticket_number",
+            "ticket_id",
+            "ticketNo",
+            "order_no",
+            "order_number",
+            "sheet_no",
+            "voucher_no",
+            "work_order_no",
+            "remeasure_no",
+            "measurement_no",
+        ),
+        serialization_alias="ticket_no",
+    ),
+]
+OptionalTicketNoField = Annotated[
+    str | None,
+    Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices(
+            "ticket_no",
+            "ticket",
+            "ticket_number",
+            "ticket_id",
+            "ticketNo",
+            "order_no",
+            "order_number",
+            "sheet_no",
+            "voucher_no",
+            "work_order_no",
+            "remeasure_no",
+            "measurement_no",
+        ),
+        serialization_alias="ticket_no",
+    ),
+]
+MeasuredOnField = Annotated[
+    IsoDate,
+    Field(
+        validation_alias=AliasChoices(
+            "measured_on",
+            "measure_date",
+            "measurement_date",
+            "measured_date",
+            "measured_at",
+            "measure_time",
+            "test_date",
+            "date",
+        ),
+        serialization_alias="measured_on",
+    ),
+]
+FirstGaugeField = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices(
+            "first_gauge",
+            "first_gauge_no",
+            "gauge_a",
+            "gauge_1",
+            "gauge1",
+            "before_gauge",
+            "gauge_before",
+            "first_instrument",
+            "instrument_a",
+            "before_instrument",
+        ),
+        serialization_alias="first_gauge",
+    ),
+]
+SecondGaugeField = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices(
+            "second_gauge",
+            "second_gauge_no",
+            "gauge_b",
+            "gauge_2",
+            "gauge2",
+            "after_gauge",
+            "gauge_after",
+            "second_instrument",
+            "instrument_b",
+            "after_instrument",
+        ),
+        serialization_alias="second_gauge",
+    ),
+]
+ReadingDiffField = Annotated[
+    int,
+    Field(
+        validation_alias=AliasChoices(
+            "reading_diff",
+            "reading_difference",
+            "read_diff",
+            "reading_delta",
+            "diff",
+            "difference",
+            "delta",
+        ),
+        serialization_alias="reading_diff",
+    ),
+]
+ToleranceField = Annotated[
+    int,
+    Field(
+        ge=0,
+        validation_alias=AliasChoices(
+            "tolerance",
+            "allowance",
+            "allowed_error",
+            "permitted_deviation",
+            "tolerance_um",
+        ),
+        serialization_alias="tolerance",
+    ),
+]
+MaxAbsDeviationField = Annotated[
+    int,
+    Field(
+        ge=0,
+        validation_alias=AliasChoices(
+            "max_abs_deviation",
+            "max_deviation",
+            "max_absolute_deviation",
+            "max_allowed_deviation",
+            "allowed_deviation",
+            "abs_deviation_limit",
+            "deviation_limit",
+            "max_abs_diff",
+            "abs_limit",
+            "limit",
+        ),
+        serialization_alias="max_abs_deviation",
+    ),
+]
+
+
+def _strip_non_blank(value: str, name: str) -> str:
+    text = value.strip()
+    if not text:
+        raise ValueError(f"{name} must not be blank")
+    return text
+
+
+class MeasurementUpsert(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    ticket_no: TicketNoField
+    serial_number: SerialField
+    measured_on: MeasuredOnField
+    first_gauge: FirstGaugeField
+    second_gauge: SecondGaugeField
+    reading_diff: ReadingDiffField
+    tolerance: ToleranceField
+
+    @field_validator("ticket_no")
+    @classmethod
+    def _ticket_no(cls, value: str) -> str:
+        return _strip_non_blank(value, "ticket_no")
+
+    @field_validator("serial_number")
+    @classmethod
+    def _serial(cls, value: str) -> str:
+        return _strip_non_blank(value, "serial_number")
+
+    @field_validator("first_gauge", "second_gauge")
+    @classmethod
+    def _gauges(cls, value: str) -> str:
+        return _strip_non_blank(value, "gauge")
+
+    @model_validator(mode="after")
+    def _different_gauges(self) -> "MeasurementUpsert":
+        if self.first_gauge == self.second_gauge:
+            raise ValueError("the two gauges must be different")
+        return self
+
+
+class MeasurementUpsertByTicket(BaseModel):
+    """Body for ``PUT /gauge-measurements/{ticket_no}``: the number is implied."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    ticket_no: OptionalTicketNoField = None
+    serial_number: SerialField
+    measured_on: MeasuredOnField
+    first_gauge: FirstGaugeField
+    second_gauge: SecondGaugeField
+    reading_diff: ReadingDiffField
+    tolerance: ToleranceField
+
+    @field_validator("ticket_no")
+    @classmethod
+    def _ticket_no(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _strip_non_blank(value, "ticket_no")
+
+    @field_validator("serial_number")
+    @classmethod
+    def _serial(cls, value: str) -> str:
+        return _strip_non_blank(value, "serial_number")
+
+    @field_validator("first_gauge", "second_gauge")
+    @classmethod
+    def _gauges(cls, value: str) -> str:
+        return _strip_non_blank(value, "gauge")
+
+    @model_validator(mode="after")
+    def _different_gauges(self) -> "MeasurementUpsertByTicket":
+        if self.first_gauge == self.second_gauge:
+            raise ValueError("the two gauges must be different")
+        return self
+
+
+class MeasurementUpsertBySerial(BaseModel):
+    """Body for ``POST /bearings/{serial}/gauge-measurements``."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    ticket_no: TicketNoField
+    serial_number: Annotated[
+        str | None,
+        Field(
+            default=None,
+            min_length=1,
+            max_length=200,
+            validation_alias=AliasChoices(
+                "serial_number", "serialNumber", "serial", "bearing_serial", "sn"
+            ),
+            serialization_alias="serial_number",
+        ),
+    ] = None
+    measured_on: MeasuredOnField
+    first_gauge: FirstGaugeField
+    second_gauge: SecondGaugeField
+    reading_diff: ReadingDiffField
+    tolerance: ToleranceField
+
+    @field_validator("ticket_no")
+    @classmethod
+    def _ticket_no(cls, value: str) -> str:
+        return _strip_non_blank(value, "ticket_no")
+
+    @field_validator("serial_number")
+    @classmethod
+    def _serial(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _strip_non_blank(value, "serial_number")
+
+    @field_validator("first_gauge", "second_gauge")
+    @classmethod
+    def _gauges(cls, value: str) -> str:
+        return _strip_non_blank(value, "gauge")
+
+    @model_validator(mode="after")
+    def _different_gauges(self) -> "MeasurementUpsertBySerial":
+        if self.first_gauge == self.second_gauge:
+            raise ValueError("the two gauges must be different")
+        return self
+
+
+class MeasurementOut(BaseModel):
+    ticket_no: str
+    serial_number: str
+    measured_on: date
+    first_gauge: str
+    second_gauge: str
+    reading_diff: int
+    tolerance: int
+
+
+class GaugeCheckCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    batch: BatchField
+    start_date: StartDateField
+    end_date: OptionalEndDateField = None
+    first_gauge: FirstGaugeField
+    second_gauge: SecondGaugeField
+    max_abs_deviation: MaxAbsDeviationField
+
+    @field_validator("batch")
+    @classmethod
+    def _batch(cls, value: str) -> str:
+        return _strip_non_blank(value, "batch")
+
+    @field_validator("first_gauge", "second_gauge")
+    @classmethod
+    def _gauges(cls, value: str) -> str:
+        return _strip_non_blank(value, "gauge")
+
+    @property
+    def effective_end_date(self) -> date:
+        return self.end_date if self.end_date is not None else self.start_date
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "GaugeCheckCreate":
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must not precede start_date")
+        if self.first_gauge == self.second_gauge:
+            raise ValueError("the two gauges must be different")
+        return self
+
+
+class GaugeCheckCreateForBatch(BaseModel):
+    """Same body for the batch-in-path form; ``batch`` is implied there."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    batch: OptionalBatchField = None
+    start_date: StartDateField
+    end_date: OptionalEndDateField = None
+    first_gauge: FirstGaugeField
+    second_gauge: SecondGaugeField
+    max_abs_deviation: MaxAbsDeviationField
+
+    @field_validator("batch")
+    @classmethod
+    def _batch(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _strip_non_blank(value, "batch")
+
+    @field_validator("first_gauge", "second_gauge")
+    @classmethod
+    def _gauges(cls, value: str) -> str:
+        return _strip_non_blank(value, "gauge")
+
+    @property
+    def effective_end_date(self) -> date:
+        return self.end_date if self.end_date is not None else self.start_date
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "GaugeCheckCreateForBatch":
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must not precede start_date")
+        if self.first_gauge == self.second_gauge:
+            raise ValueError("the two gauges must be different")
+        return self
+
+
+class GaugeTicketOut(BaseModel):
+    ticket_no: str
+    serial_number: str
+    measured_on: date
+    first_gauge: str
+    second_gauge: str
+    reading_diff: int
+    tolerance: int
+
+
+class ConflictConstraintOut(BaseModel):
+    from_gauge: str
+    to_gauge: str
+    ticket_no: str
+    weight: int
+
+
+class ConflictOut(BaseModel):
+    gauges: list[str]
+    tickets: list[str]
+    constraints: list[ConflictConstraintOut]
+    total_weight: int
+
+
+class GaugeCheckOut(BaseModel):
+    check_id: str
+    batch: str
+    start_date: date
+    end_date: date
+    first_gauge: str
+    second_gauge: str
+    max_abs_deviation: int
+    status: str
+    evidence_sufficient: bool
+    message: str
+    mergeable: bool | None
+    can_merge: bool | None
+    lower_bound: int | None
+    upper_bound: int | None
+    min_diff: int | None
+    max_diff: int | None
+    gauges: list[str]
+    tickets: list[GaugeTicketOut]
+    conflict: ConflictOut | None
 
 
 # --------------------------------------------------------------------------
@@ -470,6 +900,256 @@ def batch_exposure_points(
             for age, bearing_days, failures in rows
         ],
     }
+
+
+# --------------------------------------------------------------------------
+# Gauge re-measurement endpoints
+# --------------------------------------------------------------------------
+
+
+def _measurement_out(record: service.MeasurementRecord) -> MeasurementOut:
+    return MeasurementOut(
+        ticket_no=record.ticket_no,
+        serial_number=record.serial_number,
+        measured_on=record.measured_on,
+        first_gauge=record.first_gauge,
+        second_gauge=record.second_gauge,
+        reading_diff=record.reading_diff,
+        tolerance=record.tolerance,
+    )
+
+
+@router.put(
+    "/gauge-measurements/{ticket_no}",
+    response_model=MeasurementOut,
+    tags=["gauge"],
+)
+@router.post(
+    "/gauge-measurements/{ticket_no}",
+    response_model=MeasurementOut,
+    tags=["gauge"],
+    include_in_schema=False,
+)
+def put_measurement(
+    ticket_no: Annotated[str, Path(min_length=1)],
+    payload: MeasurementUpsertByTicket = Body(...),
+) -> MeasurementOut:
+    ticket_no = ticket_no.strip()
+    if not ticket_no:
+        raise InvalidRequest("ticket_no must not be empty")
+    if payload.ticket_no is not None and payload.ticket_no != ticket_no:
+        raise InvalidRequest("ticket_no in the path and body must match")
+    record, _ = service.put_measurement(
+        db_path(),
+        ticket_no,
+        payload.serial_number,
+        payload.measured_on,
+        payload.first_gauge,
+        payload.second_gauge,
+        payload.reading_diff,
+        payload.tolerance,
+    )
+    return _measurement_out(record)
+
+
+@router.post("/gauge-measurements", tags=["gauge"])
+def post_measurement(payload: MeasurementUpsert = Body(...)) -> JSONResponse:
+    record, created = service.put_measurement(
+        db_path(),
+        payload.ticket_no,
+        payload.serial_number,
+        payload.measured_on,
+        payload.first_gauge,
+        payload.second_gauge,
+        payload.reading_diff,
+        payload.tolerance,
+    )
+    return JSONResponse(
+        status_code=201 if created else 200,
+        content=_measurement_out(record).model_dump(mode="json"),
+    )
+
+
+@router.get(
+    "/gauge-measurements",
+    response_model=list[MeasurementOut],
+    tags=["gauge"],
+)
+def read_measurements(
+    serial_number: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            validation_alias=AliasChoices(
+                "serial_number", "serial", "bearing_serial", "sn"
+            ),
+        ),
+    ] = None,
+) -> list[MeasurementOut]:
+    with reader(db_path()) as conn:
+        return [
+            _measurement_out(record)
+            for record in service.list_measurements(conn, serial_number)
+        ]
+
+
+@router.get(
+    "/gauge-measurements/{ticket_no}",
+    response_model=MeasurementOut,
+    tags=["gauge"],
+)
+def read_measurement(ticket_no: Annotated[str, Path(min_length=1)]) -> MeasurementOut:
+    with reader(db_path()) as conn:
+        return _measurement_out(service.get_measurement(conn, ticket_no))
+
+
+@router.delete("/gauge-measurements/{ticket_no}", status_code=204, tags=["gauge"])
+def delete_measurement(ticket_no: Annotated[str, Path(min_length=1)]) -> Response:
+    service.delete_measurement(db_path(), ticket_no)
+    return Response(status_code=204)
+
+
+def _check_out(result: service.GaugeCheckResult) -> GaugeCheckOut:
+    payload = service.gauge_check_payload(result)
+    return GaugeCheckOut.model_validate(payload)
+
+
+@router.post(
+    "/gauge-checks",
+    response_model=GaugeCheckOut,
+    status_code=201,
+    tags=["gauge"],
+)
+def create_gauge_check(payload: GaugeCheckCreate = Body(...)) -> GaugeCheckOut:
+    result = service.run_gauge_check(
+        db_path(),
+        payload.batch,
+        payload.start_date,
+        payload.effective_end_date,
+        payload.first_gauge,
+        payload.second_gauge,
+        payload.max_abs_deviation,
+    )
+    return _check_out(result)
+
+
+@router.post(
+    "/batches/{batch}/gauge-checks",
+    response_model=GaugeCheckOut,
+    status_code=201,
+    tags=["gauge"],
+)
+def create_batch_gauge_check(
+    batch: Annotated[str, Path(min_length=1)],
+    payload: GaugeCheckCreateForBatch = Body(...),
+) -> GaugeCheckOut:
+    if payload.batch is not None and payload.batch != batch:
+        raise InvalidRequest("batch in the path and body must match")
+    result = service.run_gauge_check(
+        db_path(),
+        batch,
+        payload.start_date,
+        payload.effective_end_date,
+        payload.first_gauge,
+        payload.second_gauge,
+        payload.max_abs_deviation,
+    )
+    return _check_out(result)
+
+
+@router.post(
+    "/bearings/{serial_number}/gauge-measurements",
+    response_model=MeasurementOut,
+    status_code=201,
+    tags=["gauge"],
+)
+def create_bearing_measurement(
+    serial_number: Annotated[str, Path(min_length=1)],
+    payload: MeasurementUpsertBySerial = Body(...),
+) -> MeasurementOut:
+    serial_number = serial_number.strip()
+    if not serial_number:
+        raise InvalidRequest("serial_number must not be empty")
+    if payload.serial_number is not None and payload.serial_number != serial_number:
+        raise InvalidRequest("serial_number in the path and body must match")
+    record, _ = service.put_measurement(
+        db_path(),
+        payload.ticket_no,
+        serial_number,
+        payload.measured_on,
+        payload.first_gauge,
+        payload.second_gauge,
+        payload.reading_diff,
+        payload.tolerance,
+    )
+    return _measurement_out(record)
+
+
+@router.get(
+    "/bearings/{serial_number}/gauge-measurements",
+    response_model=list[MeasurementOut],
+    tags=["gauge"],
+)
+def read_bearing_measurements(
+    serial_number: Annotated[str, Path(min_length=1)],
+) -> list[MeasurementOut]:
+    with reader(db_path()) as conn:
+        service.get_bearing(conn, serial_number)
+        return [
+            _measurement_out(record)
+            for record in service.list_measurements(conn, serial_number)
+        ]
+
+
+# Conventional aliases for clients that name the resource after the gauges.
+@router.post(
+    "/gauges/comparisons",
+    response_model=GaugeCheckOut,
+    status_code=201,
+    include_in_schema=False,
+)
+def create_gauge_comparison(payload: GaugeCheckCreate = Body(...)) -> GaugeCheckOut:
+    return create_gauge_check(payload)
+
+
+@router.post(
+    "/gauge-comparisons",
+    response_model=GaugeCheckOut,
+    status_code=201,
+    include_in_schema=False,
+)
+def create_gauge_comparison_alias(payload: GaugeCheckCreate = Body(...)) -> GaugeCheckOut:
+    return create_gauge_check(payload)
+
+
+@router.get(
+    "/gauge-checks/{check_id}",
+    response_model=GaugeCheckOut,
+    tags=["gauge"],
+)
+def read_gauge_check(check_id: Annotated[str, Path(min_length=1)]) -> GaugeCheckOut:
+    with reader(db_path()) as conn:
+        return _check_out(service.get_gauge_check(conn, check_id))
+
+
+@router.get(
+    "/gauges/comparisons/{check_id}",
+    response_model=GaugeCheckOut,
+    include_in_schema=False,
+)
+def read_gauge_comparison(check_id: Annotated[str, Path(min_length=1)]) -> GaugeCheckOut:
+    return read_gauge_check(check_id)
+
+
+@router.get(
+    "/gauge-comparisons/{check_id}",
+    response_model=GaugeCheckOut,
+    include_in_schema=False,
+)
+def read_gauge_comparison_alias(
+    check_id: Annotated[str, Path(min_length=1)],
+) -> GaugeCheckOut:
+    return read_gauge_check(check_id)
 
 
 # Mount the same behaviour under the two conventional API prefixes as well, so

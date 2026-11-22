@@ -87,6 +87,56 @@ CREATE TABLE IF NOT EXISTS batch_failure_counts (
     CHECK (age >= 0),
     CHECK (failure_count > 0)
 );
+
+-- One re-measurement ticket: a retained bearing measured on one day by two
+-- different gauges.  ``reading_diff`` is second gauge minus first gauge and
+-- ``tolerance`` is a non-negative allowance, both in integer micrometres.
+-- Ticket numbers are global: re-submitting the same number corrects it.  The
+-- serial number is deliberately not a foreign key: a ticket may be recorded
+-- before its bearing is registered, and only becomes usable for a comparison
+-- once the bearing (and therefore its batch) is in the ledger.
+CREATE TABLE IF NOT EXISTS gauge_measurements (
+    ticket_no       TEXT PRIMARY KEY,
+    serial_number   TEXT NOT NULL,
+    measured_on     TEXT NOT NULL,
+    first_gauge     TEXT NOT NULL,
+    second_gauge    TEXT NOT NULL,
+    reading_diff    INTEGER NOT NULL,
+    tolerance       INTEGER NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    CHECK (first_gauge <> second_gauge),
+    CHECK (tolerance >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gauge_measurements_serial_date
+    ON gauge_measurements (serial_number, measured_on);
+CREATE INDEX IF NOT EXISTS idx_gauge_measurements_date
+    ON gauge_measurements (measured_on);
+
+-- A saved gauge comparison.  The complete answer (including the contents of
+-- every ticket used) is frozen in ``result_json`` so that later corrections
+-- cannot change what a past check reported.
+CREATE TABLE IF NOT EXISTS gauge_checks (
+    check_id           TEXT PRIMARY KEY,
+    batch              TEXT NOT NULL,
+    start_date         TEXT NOT NULL,
+    end_date           TEXT NOT NULL,
+    first_gauge        TEXT NOT NULL,
+    second_gauge       TEXT NOT NULL,
+    max_abs_deviation  INTEGER NOT NULL,
+    status             TEXT NOT NULL,
+    mergeable          INTEGER,
+    lower_bound        INTEGER,
+    upper_bound        INTEGER,
+    result_json        TEXT NOT NULL,
+    tickets_json       TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    CHECK (max_abs_deviation >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gauge_checks_batch
+    ON gauge_checks (batch);
 """
 
 
@@ -164,6 +214,33 @@ def reader(db_path: str) -> Iterator[sqlite3.Connection]:
     try:
         yield conn
     finally:
+        conn.close()
+
+
+@contextmanager
+def snapshot_reader(db_path: str) -> Iterator[sqlite3.Connection]:
+    """Read one consistent committed snapshot without blocking writers.
+
+    The read transaction is opened (deferred) and every statement in the block
+    therefore observes the same WAL snapshot: writers may keep recording
+    tickets or correcting the ledger while a check is being computed.  The
+    block is always read-only and is rolled back on exit.
+    """
+
+    init_db(db_path)
+    conn = connect(db_path)
+    try:
+        conn.execute("BEGIN")
+        # Touch a table so the read transaction (and therefore its WAL
+        # snapshot) is pinned here, at the start of the check, rather than at
+        # whichever query happens to run first.
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        yield conn
+    finally:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
         conn.close()
 
 
